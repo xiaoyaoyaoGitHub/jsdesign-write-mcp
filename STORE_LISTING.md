@@ -60,7 +60,7 @@
 
 颜色参数支持 `#rrggbb`、`#rrggbbaa`、`#rgb`、`rgba(r,g,b,a)`、`{r,g,b}`、`{color}`、`{rgb}`（0–1 或 0–255 均可）。节点还支持 `effects`（投影 / 内阴影 / 模糊）、`layoutMode` 自动布局等属性。
 
-> 以下 8 个工具**必须**传 `clientId`：`export_assets`、`get_design_tokens`、`get_node_css`、`create_frame`、`create_rectangle`、`create_text`、`create_from_json`、`delete_node`。先调 `get_connection_status` 拿到已连接文档列表，向用户确认目标文档后再调用，避免误改到别的文件。
+> `clientId` 全部工具均为**可选**，建议直接省略：服务端会自动使用当前在线文档。它是插件的 WebSocket 连接级临时 id，插件面板切到后台 / 页面刷新 / daemon 重启都会变（后台时实测每 2–3 秒换一次），**不能缓存复用**。同时打开多个文档需要指定时，在当次调用前重新 `get_connection_status` 取最新 id。若传入的 id 已失效但只有一个文档在线，服务端会自动兜底并在返回中附 `_clientIdFallback`。
 
 > `delete_node` 是破坏性操作：必须指定 `nodeId` / `name` / `allTopLevel` 之一（不能同时用 `allTopLevel` 与另外两者），按名称只在**当前页**匹配，页面 / 文档根 / 组件 / 锁定节点一律拒绝删除。
 
@@ -96,7 +96,7 @@ npx gy_jsdesign_mcp_bridge daemon
 npm i -g gy_jsdesign_mcp_bridge
 ```
 
-安装完成后可直接使用命令 `gy_jsdesign_mcp_bridge`。备选：从 GitHub 直装 `npm i -g "github:xiaoyaoyaoGitHub/jsdesign-write-mcp#v2.2.0"`（内容相同，`#v2.2.0` 锁定版本）。
+安装完成后可直接使用命令 `gy_jsdesign_mcp_bridge`。备选：从 GitHub 直装 `npm i -g "github:xiaoyaoyaoGitHub/jsdesign-write-mcp#v2.2.1"`（内容相同，`#v2.2.1` 锁定版本）。
 
 > 用方式 A 时，首次启动要下载包，期间 MCP 可能先显示红灯，属正常现象，之后有缓存会变快。
 

@@ -4,6 +4,25 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)。
 
+## [2.2.1] - 2026-12-03
+
+> 主题：`clientId` 不可缓存。它是插件 WebSocket **连接级**临时 id，插件重连即变；
+> 2.2.0 把它设为必填并教 Agent 复用，导致「连接正常却一直报 clientId 找不到」的死循环。
+
+### Fixed
+
+- **`clientId` 失效不再直接报错**：新增 `resolvePlugin()`，当传入的 id 已失效、而当前恰好只有一个文档在线时自动回落，并在返回结果里附 `_clientIdFallback`（`requested` / `used` / `note`），把「你的 id 过期了」明确告知 Agent，切断反复复用旧 id 的循环
+- **多文档场景报错可行动**：id 失效且存在多个在线文档时，错误信息直接列出所有 `clientId + documentName / pageName`，不再让调用方去猜
+- **插件断连时在途请求快速失败**：daemon 侧为 `pending` 记录归属连接，socket 关闭即 reject 对应请求，不再干等 120–180s 超时（插件抖动时这是长导出的隐性杀手）
+- **MCP 进程断线自愈**：`AgentClient` 增加惰性重连（`ensureConnected()`），daemon 因空闲 15 分钟退出后，下一次工具调用会自动重连；daemon 不存在时自动拉起，无需重开会话
+- **插件重连风暴**：`ui.html` 改为指数退避（2s → 4s → 8s → 16s → 30s 封顶），只有连接稳定存活 5s 以上才重置退避；新增 3s 握手看门狗（连上但收不到 server hello 视为半死连接，主动重连）；面板重新可见时立即恢复；`pagehide` 时正常关闭，避免 daemon 侧留下僵尸连接
+
+### Changed
+
+- `clientId` 从**必填**改回**可选**（`export_assets`、`get_design_tokens`、`get_node_css`、`create_*`、`delete_node` 等 8 个工具）：单文档场景直接省略，由服务端自动选中当前文档。这是对 2.2.0 那次改动的事实修正 —— 强制必填反而诱导调用方缓存一个活不过几秒的 id
+- `get_connection_status` 的 `hint`、`skills/jsdesign/SKILL.md`、`STORE_LISTING.md` 同步改为「`clientId` 一律省略，禁止跨调用缓存」
+- 版本号统一为 `2.2.1`：根 `package.json`、`mcp-server/package.json`、MCP 自报版本、插件面板展示
+
 ## [2.2.0] - 2026-11-05
 
 ### Added

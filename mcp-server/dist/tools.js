@@ -148,6 +148,17 @@ function attachAssetsToExportResult(result, outputDir) {
     }
     return out;
 }
+/**
+ * clientId 是插件 WebSocket 连接级临时 id（daemon 每次 accept 都 randomUUID），
+ * 插件面板在后台被节流时每 2-3 秒重连一次，id 随之变化。所以它天然不可缓存：
+ * 单文档场景一律省略，由 daemon 自动选中当前在线文档。
+ */
+const clientIdShape = z
+    .string()
+    .trim()
+    .min(1)
+    .optional()
+    .describe("可选。目标文档的 clientId；省略时自动使用当前在线文档。⚠️ 这是插件连接级临时 id，插件重连后会变，禁止缓存复用；多文档时先调 get_connection_status 取最新列表。");
 const exportCommonShape = {
     maxDepth: z
         .number()
@@ -172,7 +183,7 @@ const exportCommonShape = {
         .string()
         .optional()
         .describe("切图输出目录（绝对路径或相对 cwd）。默认写入系统临时目录 gy_jsdesign_mcp_bridge/assets/<ts>/"),
-    clientId: z.string().optional().describe("可选客户端 id"),
+    clientId: clientIdShape,
 };
 export function registerTools(server, bridge) {
     server.tool("get_connection_status", "检查即时设计 MCP 插件是否已连接，以及当前文档/页面信息。", async () => {
@@ -183,14 +194,11 @@ export function registerTools(server, bridge) {
             clients,
             hint: clients.length === 0
                 ? "请在即时设计中打开「GY Design MCP Bridge」插件"
-                : "插件已连接，可调用 export_selection / export_assets / export_node",
+                : `插件已连接，可调用 export_selection / export_assets / export_node。⚠️ clients[].id 是连接级临时 id，插件重连（面板切到后台、刷新、daemon 重启）后会变，调用时建议直接省略 clientId，由服务端自动选中当前文档；不要把它缓存下来跨多次调用复用。`,
         });
     });
     server.tool("get_document_info", "获取当前打开设计文件与页面的基本信息。", {
-        clientId: z
-            .string()
-            .optional()
-            .describe("多文档时指定插件客户端 id；默认第一个在线客户端"),
+        clientId: clientIdShape,
     }, async ({ clientId }) => {
         try {
             const result = await bridge.call("get_document_info", {}, { clientId });
@@ -201,7 +209,7 @@ export function registerTools(server, bridge) {
         }
     });
     server.tool("list_pages", "列出设计文件中的所有页面（id / name）。", {
-        clientId: z.string().optional().describe("可选客户端 id"),
+        clientId: clientIdShape,
     }, async ({ clientId }) => {
         try {
             const result = await bridge.call("list_pages", {}, { clientId });
@@ -212,7 +220,7 @@ export function registerTools(server, bridge) {
         }
     });
     server.tool("list_top_frames", "列出当前页顶层画板/Frame/组件，便于先选要做的那一屏再导出。", {
-        clientId: z.string().optional().describe("可选客户端 id"),
+        clientId: clientIdShape,
     }, async ({ clientId }) => {
         try {
             const result = await bridge.call("list_top_frames", {}, { clientId });
@@ -306,11 +314,7 @@ export function registerTools(server, bridge) {
             .describe("单次最多导出张数，默认 50"),
         skipHidden: z.boolean().optional(),
         skipInstanceChildren: z.boolean().optional(),
-        clientId: z
-            .string()
-            .trim()
-            .min(1, "clientId 不能为空；请先调用 get_connection_status 获取已连接文档列表")
-            .describe("目标文档的客户端 id。必须先调 get_connection_status 获取已连接文档列表，向用户确认目标文档后再传入对应的 clientId，避免创建到错误文档。"),
+        clientId: clientIdShape,
     }, async (args) => {
         try {
             const { clientId, outputDir, ...params } = args;
@@ -338,11 +342,7 @@ export function registerTools(server, bridge) {
     server.tool("get_design_tokens", "从当前选区（或指定节点）提取颜色、字号、间距、圆角等设计令牌去重列表，便于写页面时统一 token。", {
         nodeId: z.string().optional().describe("可选：从该节点子树提取；默认当前选区"),
         name: z.string().optional().describe("可选：按名称定位节点"),
-        clientId: z
-            .string()
-            .trim()
-            .min(1, "clientId 不能为空；请先调用 get_connection_status 获取已连接文档列表")
-            .describe("目标文档的客户端 id。必须先调 get_connection_status 获取已连接文档列表，向用户确认目标文档后再传入对应的 clientId，避免创建到错误文档。"),
+        clientId: clientIdShape,
     }, async (args) => {
         try {
             const { clientId, ...params } = args;
@@ -359,11 +359,7 @@ export function registerTools(server, bridge) {
     server.tool("get_node_css", "为单个节点生成近似 CSS 摘要（辅助参考；主交付仍是 export_* JSON）。", {
         nodeId: z.string().optional(),
         name: z.string().optional(),
-        clientId: z
-            .string()
-            .trim()
-            .min(1, "clientId 不能为空；请先调用 get_connection_status 获取已连接文档列表")
-            .describe("目标文档的客户端 id。必须先调 get_connection_status 获取已连接文档列表，向用户确认目标文档后再传入对应的 clientId，避免创建到错误文档。"),
+        clientId: clientIdShape,
     }, async (args) => {
         try {
             if (!args.nodeId && !args.name) {
@@ -384,11 +380,7 @@ export function registerTools(server, bridge) {
             .string()
             .optional()
             .describe("父节点 id；不传则挂到当前页（currentPage）顶层"),
-        clientId: z
-            .string()
-            .trim()
-            .min(1, "clientId 不能为空；请先调用 get_connection_status 获取已连接文档列表")
-            .describe("目标文档的客户端 id。必须先调 get_connection_status 获取已连接文档列表，向用户确认目标文档后再传入对应的 clientId，避免创建到错误文档。"),
+        clientId: clientIdShape,
     };
     const paintShape = z
         .union([
@@ -515,11 +507,7 @@ export function registerTools(server, bridge) {
             .string()
             .optional()
             .describe("父节点 id；不传则挂到当前页顶层"),
-        clientId: z
-            .string()
-            .trim()
-            .min(1, "clientId 不能为空；请先调用 get_connection_status 获取已连接文档列表")
-            .describe("目标文档的客户端 id。必须先调 get_connection_status 获取已连接文档列表，向用户确认目标文档后再传入对应的 clientId，避免创建到错误文档。"),
+        clientId: clientIdShape,
     }, writeToolAnnotations, async (args) => {
         try {
             const { clientId, ...params } = args;
@@ -546,11 +534,7 @@ export function registerTools(server, bridge) {
             .boolean()
             .optional()
             .describe("为 true 时删除当前页所有顶层节点（清空画板）"),
-        clientId: z
-            .string()
-            .trim()
-            .min(1, "clientId 不能为空；请先调用 get_connection_status 获取已连接文档列表")
-            .describe("目标文档的客户端 id。必须先调 get_connection_status 获取已连接文档列表，向用户确认目标文档后再传入对应的 clientId，避免创建到错误文档。"),
+        clientId: clientIdShape,
     }, writeToolAnnotations, async (args) => {
         try {
             const { clientId, ...params } = args;

@@ -58,22 +58,24 @@ get_connection_status（未连通 → 请用户开插件/选画板）
 ## 2. MCP 导出（切图必进项目）
 
 ```text
-get_connection_status（已通过，记下目标文档的 clientId）
+get_connection_status（确认插件在线即可，不要记 clientId）
 →（可选）list_top_frames
 → 已选定 assetsDir（绝对路径）
 → export_selection({ includeAssets: true, outputDir: assetsDir })
-→ 若未 includeAssets：export_assets({ clientId, outputDir: assetsDir })
-→（可选）get_design_tokens({ clientId })
+→ 若未 includeAssets：export_assets({ outputDir: assetsDir })
+→（可选）get_design_tokens()
 → 按节点树 + localPath 写页面
 ```
 
-> `export_assets` / `get_design_tokens` / `get_node_css` / 全部写回工具都要求 `clientId`：从 `get_connection_status` 返回的已连接文档列表里取，并向用户确认目标文档后再调用。
+> **`clientId` 一律省略。** 它是插件的 WebSocket 连接级临时 id —— 插件面板被切到后台、页面刷新、daemon 重启都会让它变（实测后台时每 2–3 秒换一次）。省略时 daemon 自动使用当前在线文档；只有同时开了多个文档、确实要指定时，才在**当次调用前**重新 `get_connection_status` 取最新 id，用完即弃，**绝不跨调用缓存**。
+>
+> 若返回里出现 `_clientIdFallback`，说明你传的 id 已过期、服务端已自动纠正到当前文档；后续调用不要再复用旧 id。
 
 ### 切图规则
 
 - `outputDir` **必须是业务项目内绝对路径**，禁止只落系统临时目录。
 - 引用用导出结果的 `fills[].localPath` / `assetPath`，再换成目标项目可引用路径。
-- IMAGE fill 不足时：`export_assets({ clientId, nodeIds: [...] })` 强制 `exportAsync`。
+- IMAGE fill 不足时：`export_assets({ nodeIds: [...] })` 强制 `exportAsync`（不传 `clientId`）。
 - 同 `imageHash` 只保留一份；导出 JSON 过大（`spilledToFile`）时 Read `path`，勿臆造。
 - 导出后**重命名**为英文 kebab-case，禁止保留设计稿中文层名文件名。
 

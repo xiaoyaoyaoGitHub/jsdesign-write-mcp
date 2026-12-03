@@ -10,6 +10,7 @@
       --muted: #9a9aa3;
       --ok: #3ecf8e;
       --bad: #f07178;
+      --warn: #e5b567;
       --card: #25262b;
       --accent: #5b8cff;
     }
@@ -48,8 +49,10 @@
       flex-shrink: 0;
     }
     .dot.ok { background: var(--ok); }
+    .dot.warn { background: var(--warn); }
     .status { color: var(--muted); }
     .status.ok { color: var(--ok); }
+    .status.warn { color: var(--warn); }
     label {
       display: block;
       color: var(--muted);
@@ -86,7 +89,7 @@
   </style>
 </head>
 <body>
-  <h1>GY Design MCP Bridge <span class="ver">v2.2.0</span></h1>
+  <h1>GY Design MCP Bridge <span class="ver">v2.2.1</span></h1>
   <div class="row">
     <span class="dot" id="dot"></span>
     <span class="status" id="status">未连接</span>
@@ -98,7 +101,7 @@
     配好 MCP（Cursor / ZCode 等）并启动后，这里应显示「已连接」。<br />
     读：<code>export_selection</code>、<code>export_assets</code>、<code>get_design_tokens</code><br />
     写：<code>create_frame</code>、<code>create_text</code>、<code>create_from_json</code><br />
-    多数工具需先取 <code>clientId</code>。
+    工具调用时 <code>clientId</code> 建议省略，由服务端自动选当前文档。
   </p>
 
   <script>
@@ -107,67 +110,117 @@
     const urlEl = document.getElementById("url");
     const reconnectBtn = document.getElementById("reconnect");
 
+    const DEFAULT_URL = "ws://127.0.0.1:3847";
+    const BASE_DELAY = 2000;      // 首次重连等待
+    const MAX_DELAY = 30000;      // 退避上限
+    const STABLE_MS = 5000;       // 连接活过这么久才算「稳定」，才重置退避
+    const HELLO_TIMEOUT = 3000;   // 握手超时：连上但拿不到 server hello 视为半死
+    const HEARTBEAT_MS = 15000;
+
     let ws = null;
     let heartbeatTimer = null;
     let reconnectTimer = null;
+    let helloWatchdog = null;
+    let reconnectDelay = BASE_DELAY;
+    let openedAt = 0;
+    let gotHello = false;
     let docInfo = { documentName: "", pageName: "" };
 
-    function setStatus(ok, text) {
+    function setStatus(kind, text) {
       statusEl.textContent = text;
-      statusEl.className = "status" + (ok ? " ok" : "");
-      dotEl.className = "dot" + (ok ? " ok" : "");
+      statusEl.className = "status" + (kind ? " " + kind : "");
+      dotEl.className = "dot" + (kind ? " " + kind : "");
+    }
+
+    function clearTimers() {
+      if (heartbeatTimer) { clearInterval(heartbeatTimer); heartbeatTimer = null; }
+      if (helloWatchdog) { clearTimeout(helloWatchdog); helloWatchdog = null; }
+    }
+
+    function sendHello(sock) {
+      sock.send(JSON.stringify({
+        type: "hello",
+        clientId: "plugin",
+        documentName: docInfo.documentName,
+        pageName: docInfo.pageName,
+      }));
     }
 
     function connect() {
       clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+      clearTimers();
+
+      // 显式丢弃旧连接，并把回调摘掉，避免旧 socket 的 onclose 触发一次多余重连
       if (ws) {
-        try { ws.close(); } catch (_) {}
+        const old = ws;
         ws = null;
+        try {
+          old.onopen = old.onclose = old.onerror = old.onmessage = null;
+          old.close();
+        } catch (_) {}
       }
 
-      const url = urlEl.value.trim() || "ws://127.0.0.1:3847";
-      setStatus(false, "连接中…");
+      gotHello = false;
+      const url = urlEl.value.trim() || DEFAULT_URL;
+      setStatus("", "连接中…");
 
+      let sock;
       try {
-        ws = new WebSocket(url);
+        sock = new WebSocket(url);
       } catch (e) {
-        setStatus(false, "连接失败");
+        setStatus("", "连接失败");
         scheduleReconnect();
         return;
       }
+      ws = sock;
 
-      ws.onopen = () => {
-        setStatus(true, "已连接");
-        ws.send(JSON.stringify({
-          type: "hello",
-          clientId: "plugin",
-          documentName: docInfo.documentName,
-          pageName: docInfo.pageName,
-        }));
-        startHeartbeat();
+      sock.onopen = () => {
+        if (ws !== sock) return;
+        openedAt = Date.now();
+        setStatus("", "握手中…");
+        sendHello(sock);
+        // 服务端连上后会立刻回 hello；等不到就说明这条连接是半死的，
+        // 主动关掉重连，别让它占着「已连接」的位置却干不了活。
+        helloWatchdog = setTimeout(() => {
+          if (!gotHello && ws === sock) {
+            try { sock.close(); } catch (_) {}
+          }
+        }, HELLO_TIMEOUT);
       };
 
-      ws.onclose = () => {
-        setStatus(false, "未连接");
-        stopHeartbeat();
+      sock.onclose = () => {
+        if (ws !== sock) return;
+        ws = null;
+        clearTimers();
+        // 只有活够久才算「正常断线」，可以立刻重连；
+        // 连上就断的情况持续退避，避免 2 秒一次的重连风暴。
+        if (openedAt && Date.now() - openedAt >= STABLE_MS) {
+          reconnectDelay = BASE_DELAY;
+        }
+        openedAt = 0;
+        setStatus("", "未连接");
         scheduleReconnect();
       };
 
-      ws.onerror = () => {
-        setStatus(false, "连接错误");
+      sock.onerror = () => {
+        if (ws !== sock) return;
+        setStatus("", "连接错误");
       };
 
-      ws.onmessage = (event) => {
+      sock.onmessage = (event) => {
         let msg;
         try { msg = JSON.parse(event.data); } catch (_) { return; }
 
         if (msg.type === "hello") {
-          // server assigned id — ignore
+          gotHello = true;
+          if (helloWatchdog) { clearTimeout(helloWatchdog); helloWatchdog = null; }
+          setStatus("ok", "已连接");
+          startHeartbeat();
           return;
         }
 
         if (msg.type === "rpc") {
-          // Forward to main thread
           parent.postMessage({
             pluginMessage: {
               id: msg.id,
@@ -181,22 +234,56 @@
 
     function scheduleReconnect() {
       clearTimeout(reconnectTimer);
-      reconnectTimer = setTimeout(connect, 2000);
+      reconnectTimer = null;
+
+      // 面板隐藏时不放弃，只是拉长间隔（有些 CEF 环境里 document.hidden 恒为 true，
+      // 完全停掉重连会让面板再也连不回来）。
+      const hidden = document.hidden;
+      const delay = hidden ? MAX_DELAY : reconnectDelay;
+      if (!hidden) {
+        reconnectDelay = Math.min(reconnectDelay * 2, MAX_DELAY);
+      }
+
+      setStatus(
+        hidden ? "warn" : "",
+        hidden
+          ? `未连接（面板隐藏，${Math.round(delay / 1000)} 秒后重试）`
+          : `未连接，${Math.round(delay / 1000)} 秒后重连`,
+      );
+      reconnectTimer = setTimeout(connect, delay);
     }
 
     function startHeartbeat() {
-      stopHeartbeat();
+      if (heartbeatTimer) clearInterval(heartbeatTimer);
       heartbeatTimer = setInterval(() => {
         if (ws && ws.readyState === WebSocket.OPEN) {
           ws.send(JSON.stringify({ type: "heartbeat", ts: Date.now() }));
         }
-      }, 15000);
+      }, HEARTBEAT_MS);
     }
 
-    function stopHeartbeat() {
-      if (heartbeatTimer) clearInterval(heartbeatTimer);
-      heartbeatTimer = null;
-    }
+    // 面板重新可见：立刻恢复，不等退避走完
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) return;
+      if (!ws || ws.readyState !== WebSocket.OPEN) {
+        reconnectDelay = BASE_DELAY;
+        connect();
+      }
+    });
+
+    // 面板销毁时正常收尾，避免 daemon 侧留下僵尸连接
+    window.addEventListener("pagehide", () => {
+      clearTimeout(reconnectTimer);
+      clearTimers();
+      if (ws) {
+        const old = ws;
+        ws = null;
+        try {
+          old.onopen = old.onclose = old.onerror = old.onmessage = null;
+          old.close();
+        } catch (_) {}
+      }
+    });
 
     // Messages from main thread
     onmessage = (event) => {
@@ -207,12 +294,7 @@
         docInfo.documentName = msg.documentName || "";
         docInfo.pageName = msg.pageName || "";
         if (ws && ws.readyState === WebSocket.OPEN) {
-          ws.send(JSON.stringify({
-            type: "hello",
-            clientId: "plugin",
-            documentName: docInfo.documentName,
-            pageName: docInfo.pageName,
-          }));
+          sendHello(ws);
         }
         return;
       }
@@ -224,7 +306,11 @@
       }
     };
 
-    reconnectBtn.onclick = () => connect();
+    reconnectBtn.onclick = () => {
+      reconnectDelay = BASE_DELAY;
+      connect();
+    };
+
     connect();
   </script>
 </body>

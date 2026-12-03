@@ -45,7 +45,7 @@ npm i -g gy_jsdesign_mcp_bridge            # 或全局装一次，之后秒开
 
 MCP 客户端配置：`{"command":"npx","args":["gy_jsdesign_mcp_bridge"]}`（全局安装后 `command` 直接写 `gy_jsdesign_mcp_bridge`、去掉 `args`）
 
-> 备选（不想走 npm registry 时）：`npx "github:xiaoyaoyaoGitHub/jsdesign-write-mcp#v2.2.0" daemon`，`#v2.2.0` 锁定版本，去掉则跟随仓库最新提交。
+> 备选（不想走 npm registry 时）：`npx "github:xiaoyaoyaoGitHub/jsdesign-write-mcp#v2.2.1" daemon`，`#v2.2.1` 锁定版本，去掉则跟随仓库最新提交。
 
 ### 1. 本地开发（仓库已在 `~/Documents/项目/jsdesign-write-mcp/`）
 

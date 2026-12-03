@@ -1,9 +1,7 @@
 #!/usr/bin/env node
-import { spawn } from "node:child_process";
 import { mkdirSync, writeFileSync, unlinkSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { AgentClient, probeDaemon } from "./agent-client.js";
@@ -15,7 +13,6 @@ const idleMs = Number(process.env.JSDESIGN_MCP_IDLE_MS !== undefined &&
     process.env.JSDESIGN_MCP_IDLE_MS !== ""
     ? process.env.JSDESIGN_MCP_IDLE_MS
     : DEFAULT_IDLE_MS);
-const selfPath = fileURLToPath(import.meta.url);
 function daemonDir() {
     return join(tmpdir(), "gy_jsdesign_mcp_bridge");
 }
@@ -35,9 +32,6 @@ function clearPid() {
     catch {
         /* ignore */
     }
-}
-function sleep(ms) {
-    return new Promise((r) => setTimeout(r, ms));
 }
 function formatIdleDuration(ms) {
     if (ms % 60_000 === 0)
@@ -107,52 +101,19 @@ async function runDaemon() {
     process.on("SIGINT", () => shutdown());
     process.on("SIGTERM", () => shutdown());
 }
-function spawnDaemonDetached() {
-    const child = spawn(process.execPath, [selfPath, "daemon"], {
-        detached: true,
-        stdio: "ignore",
-        env: process.env,
-        windowsHide: true,
-    });
-    child.unref();
-    console.error(`[gy_jsdesign_mcp_bridge] spawned daemon (pid ${child.pid ?? "?"}) on port ${port}`);
-}
-async function connectWithAutoStart() {
+async function runMcp() {
+    // 不阻塞启动：连不上就让 AgentClient 在首次调用时惰性重连 / 拉起 daemon。
     const client = new AgentClient(port);
     try {
         await client.connect(2_000);
-        return client;
+        console.error(`[gy_jsdesign_mcp_bridge] attached to daemon at ws://127.0.0.1:${port}`);
     }
     catch {
-        client.close();
+        console.error(`[gy_jsdesign_mcp_bridge] daemon 暂不可用（ws://127.0.0.1:${port}），将在首次工具调用时自动拉起`);
     }
-    if (await probeDaemon(port, 1500)) {
-        const retry = new AgentClient(port);
-        await retry.connect(3_000);
-        return retry;
-    }
-    spawnDaemonDetached();
-    for (let i = 0; i < 20; i++) {
-        await sleep(200 + i * 50);
-        if (!(await probeDaemon(port, 1_000)))
-            continue;
-        const ready = new AgentClient(port);
-        try {
-            await ready.connect(3_000);
-            return ready;
-        }
-        catch {
-            ready.close();
-        }
-    }
-    throw new Error(`无法连接或启动 gy_jsdesign_mcp_bridge daemon（ws://127.0.0.1:${port}）。请手动运行: gy_jsdesign_mcp_bridge daemon`);
-}
-async function runMcp() {
-    const client = await connectWithAutoStart();
-    console.error(`[gy_jsdesign_mcp_bridge] attached to daemon at ws://127.0.0.1:${port}`);
     const server = new McpServer({
         name: "gy_jsdesign_mcp_bridge",
-        version: "2.2.0",
+        version: "2.2.1",
     });
     registerTools(server, client);
     const transport = new StdioServerTransport();
