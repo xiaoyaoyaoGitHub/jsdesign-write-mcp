@@ -1,5 +1,8 @@
 import { WebSocketServer, WebSocket } from "ws";
 import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   AGENT_METHOD_LIST_CLIENTS,
   DEFAULT_WS_PORT,
@@ -12,6 +15,9 @@ import {
   type RpcResponse,
 } from "./schema.js";
 
+const STATE_DIR = join(tmpdir(), "gy_jsdesign_mcp_bridge");
+const PIN_FILE = join(STATE_DIR, "pinned-document.json");
+
 type Pending = {
   resolve: (value: unknown) => void;
   reject: (err: Error) => void;
@@ -23,8 +29,11 @@ type Pending = {
 export type BridgeClientInfo = {
   id: string;
   documentName?: string;
+  documentId?: string;
   pageName?: string;
   lastSeen: number;
+  /** 是否是当前默认文档（省略 clientId 时会落到它） */
+  isDefault?: boolean;
 };
 
 export type ConnectedClient = {
@@ -32,6 +41,7 @@ export type ConnectedClient = {
   ws: WebSocket;
   role: ClientRole;
   documentName?: string;
+  documentId?: string;
   pageName?: string;
   lastSeen: number;
 };
@@ -52,9 +62,107 @@ export class Bridge implements BridgeLike {
   private pending = new Map<string, Pending>();
   private port: number;
   private clientsChanged: ((count: number) => void) | null = null;
+  /**
+   * 当前默认文档的稳定标识。
+   *
+   * 不能存 clientId —— 它是连接级临时 id，插件重连就换。这里存的是
+   * `id:<jsDesign.root.id>`（首选，跨重连稳定）或 `name:<文档名>`（旧插件兜底）。
+   * 持久化到磁盘，daemon 空闲退出重启后默认文档不丢。
+   */
+  private pinnedKey: string | null = null;
+  /** 默认文档的展示名，仅用于离线时给出可读提示（不参与匹配）。 */
+  private pinnedName: string | null = null;
+  private pinWarned = false;
 
   constructor(port = DEFAULT_WS_PORT) {
     this.port = port;
+    this.loadPin();
+  }
+
+  private loadPin(): void {
+    try {
+      const raw = JSON.parse(readFileSync(PIN_FILE, "utf8")) as {
+        key?: unknown;
+        name?: unknown;
+      };
+      if (typeof raw.key === "string" && raw.key) this.pinnedKey = raw.key;
+      if (typeof raw.name === "string" && raw.name) this.pinnedName = raw.name;
+    } catch {
+      /* 首次运行或文件损坏：当作未锁定 */
+    }
+  }
+
+  private savePin(): void {
+    // mkdir 与 write 分开处理：某些运行环境里 mkdirSync 对「目录已存在」
+    // 会抛错，若共用一个 try 会把后面的写入一起吞掉（表现为 pin 只在内存生效）。
+    try {
+      if (!existsSync(STATE_DIR)) mkdirSync(STATE_DIR, { recursive: true });
+    } catch {
+      /* 目录可能已被并发创建，继续尝试写入 */
+    }
+    try {
+      writeFileSync(
+        PIN_FILE,
+        JSON.stringify({ key: this.pinnedKey, name: this.pinnedName, at: Date.now() }),
+        "utf8",
+      );
+    } catch (err) {
+      // 不阻断调用，但留痕一次：否则「默认文档重启后丢失」会变成难以定位的静默问题。
+      // 注意某些受限运行环境里常驻进程的写入上下文会失效（execution attempt 已关闭），
+      // 这属于环境限制，只在首次失败时提示，避免刷屏。
+      if (!this.pinWarned) {
+        this.pinWarned = true;
+        console.error(
+          `[gy_jsdesign_mcp_bridge] 默认文档持久化不可用（${PIN_FILE}）：${
+            err instanceof Error ? err.message : String(err)
+          }。本次会话内仍会记住默认文档，daemon 重启后会重新选择。`,
+        );
+      }
+    }
+  }
+
+  /** 文档身份：优先即时设计的 root.id，旧插件没有则退化为文档名。 */
+  private docKey(c: ConnectedClient): string | null {
+    if (c.documentId) return `id:${c.documentId}`;
+    if (c.documentName) return `name:${c.documentName}`;
+    return null;
+  }
+
+  /** 把某个连接设为默认文档（值没变就不写盘）。 */
+  private pin(c: ConnectedClient): void {
+    const key = this.docKey(c);
+    if (!key) return;
+    const name = c.documentName ?? null;
+    if (key === this.pinnedKey && name === this.pinnedName) return;
+    this.pinnedKey = key;
+    this.pinnedName = name;
+    this.savePin();
+  }
+
+  /**
+   * 连接是否就是当前默认文档。
+   *
+   * 兼容旧 pin：升级前插件不上报 documentId，pin 里存的是 `name:<文档名>`；
+   * 升级后同一个文档的 key 变成 `id:<root.id>`，直接比字符串会认不回来。
+   */
+  private matchesPin(c: ConnectedClient): boolean {
+    if (!this.pinnedKey) return false;
+    if (this.docKey(c) === this.pinnedKey) return true;
+    return (
+      this.pinnedKey.startsWith("name:") &&
+      c.documentName === this.pinnedKey.slice(5)
+    );
+  }
+
+  /** 当前默认文档的展示名（用于提示与 get_connection_status）。 */
+  private pinnedLabel(): string | null {
+    if (!this.pinnedKey) return null;
+    const hit = this.pluginList().find((c) => this.matchesPin(c));
+    if (hit) return hit.documentName ?? hit.documentId ?? "未命名";
+    if (this.pinnedName) return this.pinnedName;
+    return this.pinnedKey.startsWith("name:")
+      ? this.pinnedKey.slice(5)
+      : this.pinnedKey;
   }
 
   /** Notify when any WebSocket client connects or disconnects (agent + plugin). */
@@ -170,8 +278,10 @@ export class Bridge implements BridgeLike {
       .map((c) => ({
         id: c.id,
         documentName: c.documentName,
+        documentId: c.documentId,
         pageName: c.pageName,
         lastSeen: c.lastSeen,
+        isDefault: this.matchesPin(c),
       }));
   }
 
@@ -194,36 +304,70 @@ export class Bridge implements BridgeLike {
     }
   }
 
+  /** 等默认文档重连回来（面板切后台会短暂断开，不要立刻判定它已关闭）。 */
+  private async waitForPinned(timeoutMs: number): Promise<void> {
+    if (!this.pinnedKey) return;
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (this.pluginList().some((c) => this.matchesPin(c))) return;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+  }
+
   /**
    * 解析目标插件连接。
    *
    * clientId 是 WebSocket 连接级临时 id（每次重连都换），不是文档级稳定标识。
-   * 插件面板在后台被节流时会反复断连重连，id 每隔几秒就变一次，所以「缓存 id
-   * 复用」必然失效。这里做两层兜底：
-   *   1. 不传 clientId → 用当前唯一/第一个在线文档（无歧义）
-   *   2. 传了但已失效 → 若恰好只有 1 个文档在线，直接用它（无歧义），并标记 fallback
-   * 只有「多文档 + id 失效」才报错，因为此时确实分不清目标。
+   * 所以这里锁定的是「文档身份」（documentId 优先），规则按优先级：
+   *   1. 显式传了 clientId 且在线 → 用它，并把它设为默认文档
+   *   2. 没传 clientId → 用已锁定的默认文档（重连换了 id 也能认回来）
+   *   3. 默认文档暂时不在线 → 先等 2s 看是否只是重连；确实离线才切到第一个在线
+   *   4. 从未锁定过 → 用第一个在线文档并锁定
+   * 传了失效 clientId 且只有 1 个文档在线时，直接回落（无歧义）。
    */
-  resolvePlugin(clientId?: string): {
+  private async resolveTarget(clientId?: string): Promise<{
     client: ConnectedClient | null;
     fallbackFrom?: string;
-  } {
+    /** 原默认文档已离线，本次自动切换到了别的文档 */
+    switchedFrom?: string;
+  }> {
     const plugins = this.pluginList();
 
     if (clientId) {
       const hit = this.clients.get(clientId);
-      if (hit && hit.role === "plugin") return { client: hit };
+      if (hit && hit.role === "plugin") {
+        this.pin(hit);
+        return { client: hit };
+      }
       if (plugins.length === 1) {
+        this.pin(plugins[0]);
         return { client: plugins[0], fallbackFrom: clientId };
       }
       return { client: null };
     }
 
-    return { client: plugins[0] ?? null };
-  }
+    if (this.pinnedKey) {
+      const hit = plugins.find((c) => this.matchesPin(c));
+      if (hit) return { client: hit };
 
-  getPrimaryPlugin(clientId?: string): ConnectedClient | null {
-    return this.resolvePlugin(clientId).client;
+      // 默认文档不在线：可能只是插件重连中（首次退避 2s），先给它一点时间
+      await this.waitForPinned(3_000);
+      const again = this.pluginList().find((c) => this.matchesPin(c));
+      if (again) return { client: again };
+
+      // 确实离线了：切到第一个在线文档，并明确告知调用方
+      const first = this.pluginList()[0] ?? null;
+      if (first) {
+        const from = this.pinnedLabel();
+        this.pin(first);
+        return { client: first, switchedFrom: from ?? this.pinnedKey };
+      }
+      return { client: null };
+    }
+
+    const first = plugins[0] ?? null;
+    if (first) this.pin(first);
+    return { client: first };
   }
 
   async call(
@@ -231,11 +375,15 @@ export class Bridge implements BridgeLike {
     params: Record<string, unknown> = {},
     options: { clientId?: string; timeoutMs?: number } = {},
   ): Promise<unknown> {
-    let { client, fallbackFrom } = this.resolvePlugin(options.clientId);
+    let { client, fallbackFrom, switchedFrom } = await this.resolveTarget(
+      options.clientId,
+    );
     if (!client) {
       // 刚拉起 daemon / 插件正在重连：先等一会儿再判定为「真的没连」
       await this.waitForPlugin(4_000);
-      ({ client, fallbackFrom } = this.resolvePlugin(options.clientId));
+      ({ client, fallbackFrom, switchedFrom } = await this.resolveTarget(
+        options.clientId,
+      ));
     }
     if (!client) {
       const plugins = this.pluginList();
@@ -254,13 +402,18 @@ export class Bridge implements BridgeLike {
         )
         .join("\n");
       throw new Error(
-        `未找到 clientId=${options.clientId} 的已连接文档（插件重连后 id 会变，不要缓存）。\n当前在线的 ${plugins.length} 个文档：\n${list}\n请从上面挑一个 clientId 重试，或省略 clientId 使用第一个。`,
+        `未找到 clientId=${options.clientId} 的已连接文档（插件重连后 id 会变，不要缓存）。\n当前在线的 ${plugins.length} 个文档：\n${list}\n请从上面挑一个 clientId 重试，或省略 clientId 使用默认文档。`,
       );
     }
 
     if (fallbackFrom) {
       console.error(
         `[gy_jsdesign_mcp_bridge] clientId ${fallbackFrom} 已失效（插件重连），自动回落到当前唯一在线文档 ${client.id} (${client.documentName ?? "?"})`,
+      );
+    }
+    if (switchedFrom) {
+      console.error(
+        `[gy_jsdesign_mcp_bridge] 默认文档「${switchedFrom}」已离线，自动切换到「${client.documentName ?? "未命名"}」`,
       );
     }
 
@@ -279,18 +432,31 @@ export class Bridge implements BridgeLike {
     this.send(client.ws, req);
     const value = await resultPromise;
 
-    // 把「你的 id 过期了，我自动换成了当前文档」显式告诉 Agent，
+    // 把「你的 id 过期了 / 默认文档换了」显式告诉 Agent，
     // 否则它会继续复用上下文里的旧 id，陷入反复报错。
-    if (fallbackFrom && value && typeof value === "object" && !Array.isArray(value)) {
-      return {
-        ...(value as Record<string, unknown>),
-        _clientIdFallback: {
-          requested: fallbackFrom,
-          used: client.id,
-          documentName: client.documentName,
-          note: `传入的 clientId 已失效（插件重连后 id 会变）。本次已自动使用当前唯一在线文档「${client.documentName ?? "未命名"}」。请勿在后续调用中继续复用旧 clientId，改为省略 clientId 或重新调用 get_connection_status。`,
-        },
+    const extra: Record<string, unknown> = {};
+    if (fallbackFrom) {
+      extra._clientIdFallback = {
+        requested: fallbackFrom,
+        used: client.id,
+        documentName: client.documentName,
+        note: `传入的 clientId 已失效（插件重连后 id 会变）。本次已自动使用当前唯一在线文档「${client.documentName ?? "未命名"}」。请勿在后续调用中继续复用旧 clientId，改为省略 clientId 或重新调用 get_connection_status。`,
       };
+    }
+    if (switchedFrom) {
+      extra._defaultDocumentSwitched = {
+        from: switchedFrom,
+        to: client.documentName ?? "未命名",
+        note: `原默认文档「${switchedFrom}」已离线，默认文档自动切换为「${client.documentName ?? "未命名"}」。若这不是你要操作的文档，请重新调用 get_connection_status 并显式传入目标文档的 clientId。`,
+      };
+    }
+    if (
+      Object.keys(extra).length > 0 &&
+      value &&
+      typeof value === "object" &&
+      !Array.isArray(value)
+    ) {
+      return { ...(value as Record<string, unknown>), ...extra };
     }
 
     return value;
@@ -312,6 +478,7 @@ export class Bridge implements BridgeLike {
       } else {
         client.role = "plugin";
         client.documentName = msg.documentName;
+        client.documentId = msg.documentId;
         client.pageName = msg.pageName;
       }
       return;

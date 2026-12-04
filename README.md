@@ -4,7 +4,7 @@
 
 - 仓库：https://github.com/xiaoyaoyaoGitHub/jsdesign-write-mcp（fork 自 [nothing-sy/js.design](https://github.com/nothing-sy/js.design)）
 - npm：上游只读版 [`jsdesign-mcp-server@2.0.0`](https://www.npmjs.com/package/jsdesign-mcp-server)
-- 插件版本：`2.2.1`（见 [`plugin/manifest.json`](plugin/manifest.json) / 面板右上角）· 服务端包名：[`gy_jsdesign_mcp_bridge@2.2.1`](https://www.npmjs.com/package/gy_jsdesign_mcp_bridge)（本仓库 fork 版，已发布到 npm）
+- 插件版本：`2.2.2`（见插件面板右上角）· 服务端包名：[`gy_jsdesign_mcp_bridge@2.2.2`](https://www.npmjs.com/package/gy_jsdesign_mcp_bridge)（本仓库 fork 版，已发布到 npm）
 - 版本日志：[mcp-server/CHANGELOG.md](mcp-server/CHANGELOG.md)
 
 **环境要求**：Node.js 18+ · [即时设计桌面端](https://js.design/download) · [Cursor](https://cursor.com)
@@ -46,11 +46,11 @@ npx gy_jsdesign_mcp_bridge daemon
 **方式 B：全局安装（推荐，装一次，之后秒开）**
 
 ```bash
-npm i -g gy_jsdesign_mcp_bridge@2.2.1
+npm i -g gy_jsdesign_mcp_bridge@2.2.2
 ```
 
 > 2026-11-09 起发布到 npm，从 registry 安装不依赖 GitHub 访问。也可以继续走 git：
-> `npm i -g "github:xiaoyaoyaoGitHub/jsdesign-write-mcp#v2.2.1"`（内容相同；结尾 `#v2.2.1` 是
+> `npm i -g "github:xiaoyaoyaoGitHub/jsdesign-write-mcp#v2.2.2"`（内容相同；结尾 `#v2.2.2` 是
 > **版本锁定**，不写会跟随 `main` 最新提交。升级时换成新 tag 即可）
 
 安装后可直接使用命令：
@@ -220,7 +220,7 @@ MCP 绿灯后，再在即时设计里装插件并连上 WebSocket。
 | 无选中节点 | 先在画布选中目标 Frame |
 | 端口占用（非本 daemon） | 结束占用进程，或设 `JSDESIGN_MCP_PORT` 换端口，并同步改插件面板里的地址 |
 | 旧版 MCP 占着 3847 | 结束旧 `node` 进程后执行 `gy_jsdesign_mcp_bridge daemon` |
-| 命令找不到 | 用 `npx gy_jsdesign_mcp_bridge`，或 `npm i -g gy_jsdesign_mcp_bridge`；备选 git 方式 `npx "github:xiaoyaoyaoGitHub/jsdesign-write-mcp#v2.2.1"` |
+| 命令找不到 | 用 `npx gy_jsdesign_mcp_bridge`，或 `npm i -g gy_jsdesign_mcp_bridge`；备选 git 方式 `npx "github:xiaoyaoyaoGitHub/jsdesign-write-mcp#v2.2.2"` |
 
 ---
 

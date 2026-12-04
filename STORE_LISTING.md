@@ -96,7 +96,7 @@ npx gy_jsdesign_mcp_bridge daemon
 npm i -g gy_jsdesign_mcp_bridge
 ```
 
-安装完成后可直接使用命令 `gy_jsdesign_mcp_bridge`。备选：从 GitHub 直装 `npm i -g "github:xiaoyaoyaoGitHub/jsdesign-write-mcp#v2.2.1"`（内容相同，`#v2.2.1` 锁定版本）。
+安装完成后可直接使用命令 `gy_jsdesign_mcp_bridge`。备选：从 GitHub 直装 `npm i -g "github:xiaoyaoyaoGitHub/jsdesign-write-mcp#v2.2.2"`（内容相同，`#v2.2.2` 锁定版本）。
 
 > 用方式 A 时，首次启动要下载包，期间 MCP 可能先显示红灯，属正常现象，之后有缓存会变快。
 

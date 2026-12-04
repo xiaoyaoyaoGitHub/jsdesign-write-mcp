@@ -20,6 +20,12 @@ export type BridgeHello = {
     role?: ClientRole;
     documentName?: string;
     pageName?: string;
+    /**
+     * 文档级稳定标识（即时设计 jsDesign.root.id）。
+     * clientId 是连接级临时 id、重连即变，只有它才能在重连后重新认回同一个文档。
+     * 旧插件不上报，此时退化为用 documentName 匹配。
+     */
+    documentId?: string;
 };
 export type BridgeHeartbeat = {
     type: "heartbeat";

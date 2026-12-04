@@ -67,9 +67,11 @@ get_connection_status（确认插件在线即可，不要记 clientId）
 → 按节点树 + localPath 写页面
 ```
 
-> **`clientId` 一律省略。** 它是插件的 WebSocket 连接级临时 id —— 插件面板被切到后台、页面刷新、daemon 重启都会让它变（实测后台时每 2–3 秒换一次）。省略时 daemon 自动使用当前在线文档；只有同时开了多个文档、确实要指定时，才在**当次调用前**重新 `get_connection_status` 取最新 id，用完即弃，**绝不跨调用缓存**。
+> **`clientId` 一律省略。** 它是插件的 WebSocket 连接级临时 id —— 插件面板被切到后台、页面刷新、daemon 重启都会让它变。省略时服务端用**默认文档**：即上一次成功操作过的那个文档，按文档 id（`jsDesign.root.id`）锁定，插件重连换了 clientId 也能认回来，不会因为新开文档而漂移。
 >
-> 若返回里出现 `_clientIdFallback`，说明你传的 id 已过期、服务端已自动纠正到当前文档；后续调用不要再复用旧 id。
+> **多文档切换**：先 `get_connection_status`，返回里的 `defaultDocument` 就是当前默认文档，`clients[].isDefault` 标出是哪一个。要操作别的文档，**显式传它的 `clientId` 一次**——这次调用后它就成为新的默认文档，后续继续省略即可。
+>
+> 若返回里出现 `_clientIdFallback`（你传的 id 已过期）或 `_defaultDocumentSwitched`（原默认文档已离线、服务端自动切到了别的文档），按提示纠正，不要继续复用旧 id；出现 `_defaultDocumentSwitched` 且目标不对时，重新取列表并显式指定。
 
 ### 切图规则
 

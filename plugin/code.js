@@ -38,6 +38,7 @@ jsDesign.ui.onmessage = async (msg) => {
 jsDesign.ui.postMessage({
   type: "doc-info",
   documentName: jsDesign.root && jsDesign.root.name,
+  documentId: jsDesign.root && jsDesign.root.id,
   pageName: jsDesign.currentPage && jsDesign.currentPage.name,
 });
 

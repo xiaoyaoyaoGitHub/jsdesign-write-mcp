@@ -4,6 +4,29 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)。
 
+## [2.2.2] - 2026-12-04
+
+> 主题：多文档不再「漂移」。2.2.1 省略 `clientId` 时取的是「第一个在线文档」，
+> 一旦同时打开多个文档，在线顺序变化就会让调用落到别的文档上，存在改错文件的风险。
+> 现在改为按**文档身份**锁定默认文档。
+
+### Added
+
+- **默认文档锁定**：daemon 记住上一次成功操作过的文档（`jsDesign.root.id`），
+  之后省略 `clientId` 始终落到它，新开文档不会抢走默认
+- **重连自动认回**：默认文档的插件重连后 `clientId` 会变，服务端按 `documentId`
+  重新匹配，无需调用方感知；实测换 id 后仍准确认回，不误切
+- **多文档切换语义**：显式传某个文档的 `clientId` 即把它设为新默认文档，之后继续省略即可
+- `get_connection_status` 新增 `defaultDocument` 字段，`clients[].isDefault` 标出当前默认文档
+- 原默认文档离线时返回 `_defaultDocumentSwitched`（`from` / `to` / `note`），明确告知已切换
+- 插件握手上报 `documentId`（`jsDesign.root.id`），`code.js` / `ui.html` 同步
+
+### Changed
+
+- 默认文档不在线时先等 3s 再判定离线（覆盖插件首次退避重连的 2s），避免把「正在重连」误判成「已关闭」
+- 默认文档尽量持久化到临时目录，daemon 重启后仍能恢复；受限环境下写入失败会在会话内继续生效并只提示一次
+- `clientId` 参数说明、`skills/jsdesign/SKILL.md` 同步为「省略即用默认文档，显式传入即切换」
+
 ## [2.2.1] - 2026-12-03
 
 > 主题：`clientId` 不可缓存。它是插件 WebSocket **连接级**临时 id，插件重连即变；

@@ -158,7 +158,7 @@ const clientIdShape = z
     .trim()
     .min(1)
     .optional()
-    .describe("可选。目标文档的 clientId；省略时自动使用当前在线文档。⚠️ 这是插件连接级临时 id，插件重连后会变，禁止缓存复用；多文档时先调 get_connection_status 取最新列表。");
+    .describe("可选。目标文档的 clientId。省略时使用「默认文档」——即上一次成功操作过的那个文档（daemon 会持久记住，插件重连换 id 也不影响）。传入新的 clientId 会把它设为新的默认文档，多文档场景用这个方式切换。⚠️ clientId 本身是连接级临时 id，重连后会变，禁止跨调用缓存；需要切换文档时先调 get_connection_status 取最新列表。");
 const exportCommonShape = {
     maxDepth: z
         .number()
@@ -188,13 +188,23 @@ const exportCommonShape = {
 export function registerTools(server, bridge) {
     server.tool("get_connection_status", "检查即时设计 MCP 插件是否已连接，以及当前文档/页面信息。", async () => {
         const clients = await bridge.listClients();
+        const def = clients.find((c) => c.isDefault);
         return textResult({
             connected: clients.length > 0,
             clientCount: clients.length,
+            defaultDocument: def
+                ? {
+                    documentName: def.documentName,
+                    pageName: def.pageName,
+                    clientId: def.id,
+                }
+                : null,
             clients,
             hint: clients.length === 0
                 ? "请在即时设计中打开「GY Design MCP Bridge」插件"
-                : `插件已连接，可调用 export_selection / export_assets / export_node。⚠️ clients[].id 是连接级临时 id，插件重连（面板切到后台、刷新、daemon 重启）后会变，调用时建议直接省略 clientId，由服务端自动选中当前文档；不要把它缓存下来跨多次调用复用。`,
+                : clients.length === 1
+                    ? `插件已连接，可调用 export_selection / export_assets / export_node。当前只有 1 个文档在线，直接省略 clientId 即可。`
+                    : `当前有 ${clients.length} 个文档在线。省略 clientId 时会固定使用 defaultDocument「${def?.documentName ?? "未锁定"}」，不会随在线顺序漂移。要操作其他文档，请显式传入该文档的 clientId（一次即可，之后它会成为新的默认文档）。⚠️ clients[].id 是连接级临时 id，重连后会变，不要跨调用缓存。`,
         });
     });
     server.tool("get_document_info", "获取当前打开设计文件与页面的基本信息。", {

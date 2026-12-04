@@ -89,7 +89,7 @@
   </style>
 </head>
 <body>
-  <h1>GY Design MCP Bridge <span class="ver">v2.2.1</span></h1>
+  <h1>GY Design MCP Bridge <span class="ver">v2.2.2</span></h1>
   <div class="row">
     <span class="dot" id="dot"></span>
     <span class="status" id="status">未连接</span>
@@ -124,7 +124,7 @@
     let reconnectDelay = BASE_DELAY;
     let openedAt = 0;
     let gotHello = false;
-    let docInfo = { documentName: "", pageName: "" };
+    let docInfo = { documentName: "", documentId: "", pageName: "" };
 
     function setStatus(kind, text) {
       statusEl.textContent = text;
@@ -142,6 +142,7 @@
         type: "hello",
         clientId: "plugin",
         documentName: docInfo.documentName,
+        documentId: docInfo.documentId,
         pageName: docInfo.pageName,
       }));
     }
@@ -292,6 +293,7 @@
 
       if (msg.type === "doc-info") {
         docInfo.documentName = msg.documentName || "";
+        docInfo.documentId = msg.documentId || "";
         docInfo.pageName = msg.pageName || "";
         if (ws && ws.readyState === WebSocket.OPEN) {
           sendHello(ws);
